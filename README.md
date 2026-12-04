@@ -65,16 +65,17 @@
 
 ### 环境要求
 
-- Android 8.0（API 26）及以上，已 root 并安装 LSPosed
+- Android 8.0（API 26）及以上
+- 官方支持 root + LSPosed；没有 root 可看下面的 LSPatch（实验性）
 - 国内版 B 站 `tv.danmaku.bili` 或国际版 `com.bilibili.app.in`
-- 不支持概念版 / HD；不做 LSPatch 免 root
+- 不支持概念版 / HD
 
 ### 选对变体
 
 | 变体 | 适用框架 | 包名 |
 |---|---|---|
-| `hybrid` | LSPosed 2.x，API ≥ 101 | `dev.dsfish.blocker` |
-| `legacy` | LSPosed 1.x，API ≤ 100 | `dev.dsfish.blocker.legacy` |
+| `hybrid` | LSPosed 2.x，API ≥ 101；LSPatch v1.2+ | `dev.dsfish.blocker` |
+| `legacy` | LSPosed 1.x，API ≤ 100；老版 LSPatch | `dev.dsfish.blocker.legacy` |
 
 在 LSPosed 管理器 → 设置/关于 里看 API 版本。**只装一个**；两个都装会在日志里出现 `NoSuchMethodException: BlockerModule.<init>`。
 
@@ -86,12 +87,25 @@
 4. 强制停止 B 站，再重新打开。
 5. 打开模块 App，确认顶部累计卡状态。
 
+### 没有 root：LSPatch（实验性）
+
+没有 root 可以用 LSPatch 给 B 站安装包打补丁，把 **legacy** 变体嵌进去；系统和其他 App 不受影响。
+
+1. 安装 [LSPatch](https://github.com/JingMatrix/LSPatch/releases) 和 legacy 模块 App（后者用来改设置、看计数）。
+2. LSPatch → 管理 → 新建修补 → 选 B 站 → 选「集成 / 便携」，嵌入 legacy 模块 → 修补。
+3. 卸载原版 B 站，安装修补包。
+4. 手动强制停止 B 站，再打开。
+
+注意：下面按 legacy 写，老版 LSPatch 也能用；新版 LSPatch（v1.2）也支持 libxposed 模块，可以试 hybrid。集成模式会改签名，登录、支付、DRM、应用内更新可能异常；B 站或模块升级都要重新修补；卸载原版会清数据。「让设置生效」需要 root，免 root 请手动强停。此路径未实测，出问题先回 root + LSPosed 复现。
+
+教程：[LSPatch 免 Root 安装模块](https://kekkj123.github.io/posts/Tools/LSPatch-demo/) · [项目说明](https://github.com/JingMatrix/LSPatch)
+
 ### 第一次验证
 
 打开 B 站任意视频评论区，正常翻几页：
 
 - 卡片变蓝、显示「运行中」，计数上涨：模块生效。
-- 卡片是琥珀色「未验证」：已连上 LSPosed，但还没有删过评论。换几个评论区，或调低阈值再试。
+- 卡片是琥珀色「未验证」：模块已激活，但还没有删过评论。换几个评论区，或调低阈值再试。
 - 红色「异常」：看下方状态行。多数是模块没启用、没勾作用域，或装错变体。
 
 ### 设置页
