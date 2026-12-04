@@ -23,6 +23,7 @@ import dev.dsfish.blocker.BuildConfig
 import dev.dsfish.blocker.R
 import dev.dsfish.blocker.core.FilterConfig
 import dev.dsfish.blocker.core.RuleMode
+import dev.dsfish.blocker.core.rule.BuiltinPresets
 import dev.dsfish.blocker.databinding.ActivitySettingsBinding
 import dev.dsfish.blocker.stats.StatsStore
 import dev.dsfish.blocker.ui.settings.RuleEditorActivity
@@ -392,8 +393,19 @@ class SettingsActivity : AppCompatActivity() {
             SettingsItems.ACTION_FRAMEWORK -> showFrameworkDialog()
             SettingsItems.ACTION_RESET_STATS -> confirmResetStats()
             SettingsItems.ACTION_RESET_DEFAULTS -> confirmResetDefaults()
+            SettingsItems.ACTION_YUBAGU -> toggleYubagu()
             SettingsItems.ACTION_ABOUT -> showAbout()
         }
+    }
+
+    /** 一键切换 p5–p8；状态由预设集合推导，不新增配置键。 */
+    private fun toggleYubagu() {
+        val ids = BuiltinPresets.yubaguIds
+        val allOn = ids.all { it in state.presetIds }
+        state = state.copy(
+            presetIds = if (allOn) state.presetIds - ids else state.presetIds + ids,
+        )
+        commit()
     }
 
     private fun showApplyDialog() {

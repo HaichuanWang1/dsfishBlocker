@@ -29,6 +29,7 @@ object SettingsItems {
     const val ACTION_FRAMEWORK = "action:framework"
     const val ACTION_RESET_STATS = "action:reset_stats"
     const val ACTION_RESET_DEFAULTS = "action:reset_defaults"
+    const val ACTION_YUBAGU = "action:yubagu"
     const val ACTION_ABOUT = "action:about"
 
     fun build(
@@ -134,6 +135,23 @@ object SettingsItems {
                 ),
             )
         }
+
+        add(
+            SettingItem.Note(
+                key = "preset_hint",
+                text = "后 4 项是「鱼八股」规则：命中即删，默认关闭；误伤概率高于身份词。",
+            ),
+        )
+
+        val yubaguAllOn = BuiltinPresets.yubaguIds.all { it in state.presetIds }
+        add(
+            SettingItem.Action(
+                key = ACTION_YUBAGU,
+                title = if (yubaguAllOn) "关闭鱼八股过滤" else "开启鱼八股过滤（4 项）",
+                summary = "「我记下了」「你掂量」「这句话稳」这类 DeepSeek 固定话术",
+                icon = R.drawable.ic_bolt,
+            ),
+        )
 
         // ---------------- 评分 ----------------
         add(

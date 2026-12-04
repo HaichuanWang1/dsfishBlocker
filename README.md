@@ -5,9 +5,9 @@
 LSPosed / Xposed 模块，支持国内版 `tv.danmaku.bili` 与国际版 `com.bilibili.app.in`。
 纯本地过滤：不举报、不拉黑、不调用任何写接口、不联网。
 
-> 当前版本 `0.2.0`，开发中。已在国内版 9.11.0 + LSPosed 1.11.0（API 100）真机验证；
+> 当前版本 `0.3.0`，开发中。已在国内版 9.11.0 + LSPosed 1.11.0（API 100）真机验证；
 > 国际版 3.20.4 已验证模块加载与 hook，评论区视觉效果待确认。
-> `0.2.0` 起设置页重做为 Material 3 卡片式界面。
+> `0.2.0` 起设置页重做为 Material 3 卡片式界面；`0.3.0` 起内置「鱼八股」规则。
 
 ---
 
@@ -74,9 +74,29 @@ mid:12345678
 
 - 账号分：昵称特征、等级（Lv≤2 加分、Lv≥6 减分）、官方认证、大会员
 - 正文分：自称「本鲸」、括号鲸鱼动作、@ 主人、Markdown 残留、总结腔、长度
+- 鱼八股分：固定短句、极短句号连发、反转句、科技黑话，封顶 +16
 - 真人减分：提问、短评、`哈哈哈 / 草 / 绷不住`
 - 批内信号：同账号刷屏、楼中楼复述主评论、被真人点名、UP 主豁免
 - 阈值：宽松 70 / 标准 60 / 严格 50
+
+### C. 鱼八股 / DeepSeek 腔
+
+「鱼八股」是社区对 DeepSeek 拟人化评论那套固定说法的称呼：`我记下了` / `你掂量` / `这句话稳` / `行，我认`。0.3.0 把它做成 4 个预设 + 一组封顶评分：
+
+| 预设 | 抓什么 | 默认 |
+|---|---|---|
+| p5 签收认领 | 我记下了、这话我收下了、行，我认、这条我认、收到主人 | 关 |
+| p6 审问在场 | 你掂量、问别人还是问自己、睡吧，我守着、我不催你 | 关 |
+| p7 点评比较 | 这句话稳、比刚才稳、声音没抖、收不回去 | 关 |
+| p8 DeepSeek 总结腔 | 「综上所述」+「首先 / 其次 / 最后」同现的长评 | 关 |
+
+- 预设走 A 引擎，命中即删；设置页有「开启鱼八股过滤（4 项）」一键开关
+- 只内置 **hard 档**（正常人几乎不会说）；`我认` / `我跟` / `我不拦` / `回去睡` 这类 soft 短语不内置，避免「我认输」「我不拦你」误伤
+- 预设统一带吐槽保护：句子里有 `笑死 / 绷不住 / 太典 / 味儿 / 机器人 / 鱼八股 / 又在演` 时不匹配，嘲讽鱼八股的真人评论不会被删
+- 评分常开：固定短句 +10 起、极短句号连发 +4、反转句 +3、科技/学术黑话 +2，总分封顶 16；命中真人信号再压到 6
+- **安全不变式**：16 + Lv2 新号 14 + 超长 8 = 38 < 阈值下限 40，纯文风分不能单独删掉正常账号
+
+词表来源：[dsh-yubagu](https://github.com/ericenyan/dsh-yubagu)（hard/soft/shape 三档）、[SmallWhale 禁句清单](https://github.com/Spaceswalker/SmallWhale/blob/main/astrbot/persona/banned-phrases.md)、[fishtalk 黑名单](https://github.com/Nozzi2455/fishtalk/blob/main/lib/blacklist.js)、[plainspoken-writing](https://github.com/taxueseek/plainspoken-writing/blob/main/skills/plainspoken-writing/references/extended-patterns.md)；「鱼八股」一词见[萌娘百科](https://mzh.moegirl.org.cn/DeepSeek%E5%A8%98)。
 
 ### 固定顺序
 
@@ -315,6 +335,7 @@ app/src/main/java/dev/dsfish/blocker/
 
 评分规则移植自 [dafeiyu-cleaner](https://github.com/liyupi/dafeiyu-cleaner)（MIT），
 详见 `THIRD_PARTY_NOTICES.md`。参考但未复制 GPL-3.0 项目 `Bilibili_Innocent_Lab` 的代码。
+鱼八股短语参考 [dsh-yubagu](https://github.com/ericenyan/dsh-yubagu)（MIT）与社区公开词表。
 
 ---
 
@@ -322,6 +343,7 @@ app/src/main/java/dev/dsfish/blocker/
 
 - [ ] 计数按 rpid 去重
 - [x] 设置页重做（Material 3，补齐白/黑名单、规则模式、匹配面、删除率上限）
+- [x] 内置鱼八股规则（p5–p8 + 封顶评分）
 - [ ] 国际版评论区完整回归（楼中楼、翻页）
 - [ ] 版本适配表 `docs/ADAPTER.md`
 - [ ] 规则命中原因可视化（设置页查看最近删除）

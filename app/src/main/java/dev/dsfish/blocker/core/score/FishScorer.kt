@@ -46,12 +46,17 @@ class FishScorer {
         return total to reasons
     }
 
-    /** 正文维度：最高取 75，含「@ 的是主人」与长度修正。 */
+    /** 正文维度：最高取 75，含「@ 的是主人」、鱼八股与长度修正。 */
     fun scoreText(view: CommentView): Pair<Int, List<Reason>> {
         val text = TextNorm.normalize(view.message)
         val (raw, rawReasons) = FishRules.apply(text, FishRules.TEXT, VerdictSource.SCORE)
-        val reasons = ArrayList<Reason>(rawReasons)
-        var total = raw
+        val humanLike = FishRules.HUMAN.any { it.regex.containsMatchIn(text) }
+        val (yubagu, yubaguReasons) = Yubagu.score(text, humanLike)
+
+        val reasons = ArrayList<Reason>(rawReasons.size + yubaguReasons.size + 4)
+        reasons.addAll(rawReasons)
+        reasons.addAll(yubaguReasons)
+        var total = raw + yubagu
 
         if (mentionsOwner(view)) {
             total += 25
@@ -70,7 +75,9 @@ class FishScorer {
             }
         }
 
-        if (total < 40) {
+        // 真人信号是负分。即使鱼八股把分数抬过了 40，也要把负分算进去，
+        // 否则「笑死，他又来这套」这种嘲讽会被文风分误伤。
+        if (total < 40 || humanLike) {
             val (human, humanReasons) = FishRules.apply(text, FishRules.HUMAN, VerdictSource.SCORE)
             total += human
             reasons.addAll(humanReasons)
