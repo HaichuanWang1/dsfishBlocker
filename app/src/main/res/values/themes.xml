@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.DsFish" parent="Theme.AppCompat.DayNight.DarkActionBar">
+        <item name="colorPrimary">#2546B8</item>
+        <item name="colorPrimaryDark">#151A3D</item>
+        <item name="colorAccent">#2546B8</item>
+    </style>
+</resources>

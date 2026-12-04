@@ -1,0 +1,230 @@
+package dev.dsfish.blocker.ui
+
+import android.content.SharedPreferences
+import android.os.Bundle
+import android.text.InputType
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
+import dev.dsfish.blocker.core.rule.BuiltinPresets
+import dev.dsfish.blocker.xposed.Prefs
+
+class SettingsActivity : AppCompatActivity() {
+
+    private lateinit var prefs: SharedPreferences
+    private lateinit var status: TextView
+
+    private lateinit var ruleEnabled: SwitchCompat
+    private lateinit var scoreEnabled: SwitchCompat
+    private lateinit var ruleText: EditText
+    private lateinit var exceptionText: EditText
+    private lateinit var thresholdLabel: TextView
+    private lateinit var thresholdBar: SeekBar
+
+    private val presetBoxes = LinkedHashMap<String, CheckBox>()
+    private val switches = LinkedHashMap<String, SwitchCompat>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = getSharedPreferences(Prefs.LOCAL, MODE_PRIVATE)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(20), dp(20), dp(32))
+        }
+        val scroll = ScrollView(this).apply { addView(root) }
+        setContentView(scroll)
+
+        root.addView(title("大肥鱼净化器"))
+        root.addView(
+            hint(
+                "在评论交给界面之前把目标评论摘掉。两套引擎可单独或同时使用：\n" +
+                    "顺序：白名单 → 手动黑名单 → 例外 → 规则 → 直判 → 评分 → 删除率上限。",
+            ),
+        )
+
+        // ---------------- A. 规则过滤 ----------------
+        root.addView(section("A · 关键词 / 正则过滤"))
+        ruleEnabled = switchRow(root, "启用规则过滤", Prefs.RULE_ENABLED, true)
+        ruleText = editRow(
+            root,
+            "自定义规则（每行一条，# 开头为注释）",
+            prefs.getString(Prefs.RULE_TEXT, "").orEmpty(),
+            "肥鱼\nname:鲸\ntext:re:^\\d+[.、]\\s",
+            multiline = true,
+        )
+        exceptionText = editRow(
+            root,
+            "例外（命中即保留，优先级最高）",
+            prefs.getString(Prefs.EXCEPTION_TEXT, "").orEmpty(),
+            "name:官方\nmid:12345678",
+            multiline = true,
+        )
+
+        root.addView(subTitle("内置预设"))
+        BuiltinPresets.list.forEach { preset ->
+            val box = CheckBox(this).apply {
+                text = "${preset.name} · ${preset.desc}"
+                isChecked = prefs.getBoolean(Prefs.presetKey(preset.id), preset.defaultEnabled)
+            }
+            presetBoxes[preset.id] = box
+            root.addView(box)
+        }
+
+        // ---------------- B. 评分判定 ----------------
+        root.addView(section("B · 评分判定"))
+        scoreEnabled = switchRow(root, "启用评分判定", Prefs.SCORE_ENABLED, true)
+
+        root.addView(subTitle("直判通道"))
+        switchRow(root, "FP1 昵称直接命中身份词（肥鱼 / 鲸娘 / 本鲸）", Prefs.FP1, true)
+        switchRow(root, "FP2 昵称含鱼/鲸 且正文含 @", Prefs.FP2, true)
+        switchRow(root, "FP3 评论 @ 了已判定的大肥鱼", Prefs.FP3, true)
+        switchRow(root, "FP4 正文含 @ 即判（激进，误伤高）", Prefs.FP4, false)
+
+        thresholdLabel = subTitle("评分阈值：${prefs.getInt(Prefs.THRESHOLD, 60)}")
+        thresholdBar = SeekBar(this).apply {
+            max = 40
+            progress = (prefs.getInt(Prefs.THRESHOLD, 60) - 40).coerceIn(0, 40)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    thresholdLabel.text = "评分阈值：${progress + 40}（越低越激进）"
+                }
+
+                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+            })
+        }
+        root.addView(thresholdLabel)
+        root.addView(thresholdBar)
+
+        root.addView(subTitle("保护规则"))
+        switchRow(root, "Lv5 及以上直接放行", Prefs.PROTECT_LEVEL5, true)
+        switchRow(root, "官方认证账号放行", Prefs.PROTECT_OFFICIAL, true)
+        switchRow(root, "UP 主本人放行", Prefs.PROTECT_UP, true)
+        switchRow(root, "规则也遵守以上保护", Prefs.RULE_HONORS_GUARDS, false)
+        switchRow(root, "保留置顶评论", Prefs.KEEP_PINNED, true)
+
+        root.addView(subTitle("调试"))
+        switchRow(root, "只记录不删除（灰度）", Prefs.MARK_ONLY, false)
+
+        status = hint("").also { root.addView(it) }
+
+        val save = Button(this).apply { text = "保存" }
+        save.setOnClickListener { save() }
+        root.addView(save)
+
+        val openScope = Button(this).apply { text = "查看框架状态" }
+        openScope.setOnClickListener { refreshStatus() }
+        root.addView(openScope)
+
+        refreshStatus()
+    }
+
+    private fun refreshStatus() {
+        val service = ServiceBridge.service
+        val text = if (service == null) {
+            "未连接到 LSPosed 服务：设置只会写入本地，旧版框架仍可读取。\n" +
+                "若使用 LSPosed 2.x，请确认模块已启用且已勾选作用域。"
+        } else {
+            "已连接：${service.frameworkName} ${service.frameworkVersion} / API ${service.apiVersion}\n" +
+                "作用域：${service.scope.joinToString(", ")}"
+        }
+        status.text = text
+    }
+
+    private fun save() {
+        val editor = prefs.edit()
+        fill(editor)
+        editor.apply()
+
+        val remote = ServiceBridge.service?.let { runCatching { it.getRemotePreferences(Prefs.REMOTE) }.getOrNull() }
+        if (remote != null) {
+            val remoteEditor = remote.edit()
+            fill(remoteEditor)
+            remoteEditor.apply()
+        }
+        refreshStatus()
+        status.text = "${status.text}\n\n已保存，重启 B 站后生效。"
+    }
+
+    private fun fill(editor: SharedPreferences.Editor) {
+        editor.putBoolean(Prefs.RULE_ENABLED, ruleEnabled.isChecked)
+        editor.putBoolean(Prefs.SCORE_ENABLED, scoreEnabled.isChecked)
+        editor.putString(Prefs.RULE_TEXT, ruleText.text.toString())
+        editor.putString(Prefs.EXCEPTION_TEXT, exceptionText.text.toString())
+        editor.putInt(Prefs.THRESHOLD, thresholdBar.progress + 40)
+        presetBoxes.forEach { (id, box) -> editor.putBoolean(Prefs.presetKey(id), box.isChecked) }
+        switches.forEach { (key, view) -> editor.putBoolean(key, view.isChecked) }
+    }
+
+    // ---------------- 小工具 ----------------
+
+    private fun title(text: String) = TextView(this).apply {
+        this.text = text
+        textSize = 22f
+        setPadding(0, 0, 0, dp(8))
+    }
+
+    private fun section(text: String) = TextView(this).apply {
+        this.text = text
+        textSize = 18f
+        setPadding(0, dp(24), 0, dp(8))
+    }
+
+    private fun subTitle(text: String) = TextView(this).apply {
+        this.text = text
+        textSize = 14f
+        setPadding(0, dp(12), 0, dp(4))
+    }
+
+    private fun hint(text: String) = TextView(this).apply {
+        this.text = text
+        textSize = 12f
+        setPadding(0, dp(4), 0, dp(8))
+    }
+
+    private fun switchRow(
+        parent: LinearLayout,
+        label: String,
+        key: String,
+        default: Boolean,
+    ): SwitchCompat {
+        val view = SwitchCompat(this).apply {
+            text = label
+            isChecked = prefs.getBoolean(key, default)
+        }
+        switches[key] = view
+        parent.addView(view, LinearLayout.LayoutParams(-1, -2))
+        return view
+    }
+
+    private fun editRow(
+        parent: LinearLayout,
+        label: String,
+        value: String,
+        hintText: String,
+        multiline: Boolean,
+    ): EditText {
+        parent.addView(subTitle(label))
+        val edit = EditText(this).apply {
+            setText(value)
+            hint = hintText
+            if (multiline) {
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                minLines = 3
+                gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            }
+        }
+        parent.addView(edit, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return edit
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+}
