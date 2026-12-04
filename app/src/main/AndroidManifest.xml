@@ -43,12 +43,6 @@
             </intent-filter>
         </receiver>
 
-        <provider
-            android:name=".stats.StatsProvider"
-            android:authorities="${applicationId}.stats"
-            android:exported="true"
-            android:grantUriPermissions="false" />
-
         <!-- 旧版框架识别模块所需 -->
         <meta-data
             android:name="xposedmodule"
