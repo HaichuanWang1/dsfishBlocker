@@ -13,6 +13,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
+import dev.dsfish.blocker.BuildConfig
 import dev.dsfish.blocker.core.rule.BuiltinPresets
 import dev.dsfish.blocker.stats.StatsStore
 import dev.dsfish.blocker.xposed.Prefs
@@ -127,6 +128,10 @@ class SettingsActivity : AppCompatActivity() {
         save.setOnClickListener { save() }
         root.addView(save)
 
+        val refresh = Button(this).apply { text = "刷新计数" }
+        refresh.setOnClickListener { renderStats() }
+        root.addView(refresh)
+
         val openScope = Button(this).apply { text = "查看框架状态" }
         openScope.setOnClickListener { refreshStatus() }
         root.addView(openScope)
@@ -147,12 +152,16 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun refreshStatus() {
         val service = ServiceBridge.service
-        val text = if (service == null) {
-            "未连接到 LSPosed 服务：设置只会写入本地，旧版框架仍可读取。\n" +
-                "若使用 LSPosed 2.x，请确认模块已启用且已勾选作用域。"
-        } else {
-            "已连接：${service.frameworkName} ${service.frameworkVersion} / API ${service.apiVersion}\n" +
-                "作用域：${service.scope.joinToString(", ")}"
+        val text = when {
+            BuildConfig.FLAVOR == "legacy" ->
+                "旧版框架（经典 Xposed API）：设置保存在本地，重启 B 站后生效，不需要服务连接。\n" +
+                    "计数由 B 站进程通过广播上报。"
+            service == null ->
+                "未连接到 LSPosed 服务：设置只会写入本地。\n" +
+                    "若使用 LSPosed 2.x，请确认模块已启用且已勾选作用域。"
+            else ->
+                "已连接：${service.frameworkName} ${service.frameworkVersion} / API ${service.apiVersion}\n" +
+                    "作用域：${service.scope.joinToString(", ")}"
         }
         status.text = text
     }

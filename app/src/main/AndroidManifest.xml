@@ -19,6 +19,14 @@
         </activity>
 
         <!-- 宿主进程 → 模块 App 的计数通道，仅接受两个 B 站包的 UID -->
+        <receiver
+            android:name=".stats.StatsReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="dev.dsfish.blocker.STATS_ADD" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name=".stats.StatsProvider"
             android:authorities="${applicationId}.stats"
