@@ -18,6 +18,13 @@
             </intent-filter>
         </activity>
 
+        <!-- 宿主进程 → 模块 App 的计数通道，仅接受两个 B 站包的 UID -->
+        <provider
+            android:name=".stats.StatsProvider"
+            android:authorities="${applicationId}.stats"
+            android:exported="true"
+            android:grantUriPermissions="false" />
+
         <!-- 旧版框架识别模块所需 -->
         <meta-data
             android:name="xposedmodule"

@@ -29,12 +29,17 @@ object JavaReplyHook {
     private val hooked = ConcurrentHashMap.newKeySet<String>()
     private var lastLogAt = 0L
 
-    fun install(api: HookApi, classLoader: ClassLoader, pipeline: Pipeline) {
+    fun install(
+        api: HookApi,
+        classLoader: ClassLoader,
+        pipeline: Pipeline,
+        reporter: StatsReporter,
+    ) {
         if (!pipeline.isEnabled) return
 
         val immediate = runCatching { Class.forName(REPLY_INFO, false, classLoader) }.getOrNull()
         if (immediate != null) {
-            hookFamily(api, classLoader, immediate, pipeline)
+            hookFamily(api, classLoader, immediate, pipeline, reporter)
         } else {
             api.log("ReplyInfo 尚未加载，开始轮询")
         }
@@ -43,7 +48,7 @@ object JavaReplyHook {
             val replyInfo = runCatching { Class.forName(REPLY_INFO, false, classLoader) }.getOrNull()
                 ?: return@watch
             if (clazz == replyInfo || clazz.name.startsWith("com.bapis.bilibili.main.community.reply.")) {
-                hookClass(api, clazz, replyInfo, pipeline)
+                hookClass(api, clazz, replyInfo, pipeline, reporter)
             }
         }
     }
@@ -53,16 +58,23 @@ object JavaReplyHook {
         classLoader: ClassLoader,
         replyInfo: Class<*>,
         pipeline: Pipeline,
+        reporter: StatsReporter,
     ) {
-        hookClass(api, replyInfo, replyInfo, pipeline)
+        hookClass(api, replyInfo, replyInfo, pipeline, reporter)
         CANDIDATES.drop(1).forEach { name ->
             runCatching { Class.forName(name, false, classLoader) }.getOrNull()?.let {
-                hookClass(api, it, replyInfo, pipeline)
+                hookClass(api, it, replyInfo, pipeline, reporter)
             }
         }
     }
 
-    private fun hookClass(api: HookApi, clazz: Class<*>, replyInfo: Class<*>, pipeline: Pipeline) {
+    private fun hookClass(
+        api: HookApi,
+        clazz: Class<*>,
+        replyInfo: Class<*>,
+        pipeline: Pipeline,
+        reporter: StatsReporter,
+    ) {
         clazz.declaredMethods
             .filter { isReplyListGetter(it, replyInfo) }
             .forEach { method ->
@@ -72,6 +84,7 @@ object JavaReplyHook {
                     val filtered = filter(result, pipeline)
                     val before = (result as? List<*>)?.size ?: 0
                     val after = (filtered as? List<*>)?.size ?: before
+                    if (after < before) reporter.add(before - after)
                     if (before > 0) logBatch(api, "${clazz.simpleName}.${method.name}", before, after)
                     filtered
                 }

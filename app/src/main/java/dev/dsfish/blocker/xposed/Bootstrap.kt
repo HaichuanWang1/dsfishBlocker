@@ -1,8 +1,10 @@
 package dev.dsfish.blocker.xposed
 
+import dev.dsfish.blocker.BuildConfig
 import dev.dsfish.blocker.core.InMemoryMemory
 import dev.dsfish.blocker.core.Pipeline
 import dev.dsfish.blocker.core.rule.BuiltinPresets
+import dev.dsfish.blocker.stats.StatsProvider
 
 object Bootstrap {
     val TARGETS: Set<String> = setOf("tv.danmaku.bili", "com.bilibili.app.in")
@@ -31,8 +33,12 @@ object Bootstrap {
                 "presets=${config.presetIds} threshold=${config.threshold} markOnly=${config.markOnly}",
         )
 
-        JavaReplyHook.install(api, classLoader, pipeline)
-        KmpWireHook.install(api, classLoader, pipeline)
+        val reporter = StatsReporter(
+            packageName,
+            BuildConfig.APPLICATION_ID + StatsProvider.AUTHORITY_SUFFIX,
+        ).also { it.start() }
+        JavaReplyHook.install(api, classLoader, pipeline, reporter)
+        KmpWireHook.install(api, classLoader, pipeline, reporter)
         api.log("就绪")
     }
 }

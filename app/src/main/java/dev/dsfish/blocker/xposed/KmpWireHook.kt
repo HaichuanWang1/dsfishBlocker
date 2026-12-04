@@ -17,20 +17,30 @@ object KmpWireHook {
     private val installed = AtomicBoolean(false)
     private var lastLogAt = 0L
 
-    fun install(api: HookApi, classLoader: ClassLoader, pipeline: Pipeline) {
+    fun install(
+        api: HookApi,
+        classLoader: ClassLoader,
+        pipeline: Pipeline,
+        reporter: StatsReporter,
+    ) {
         if (!pipeline.isEnabled) return
 
         val immediate = runCatching { Class.forName(ENGINE, false, classLoader) }.getOrNull()
         if (immediate != null) {
-            hookEngine(api, immediate, pipeline)
+            hookEngine(api, immediate, pipeline, reporter)
             return
         }
         ClassPoller.watch(classLoader, listOf(ENGINE), 60_000) { clazz ->
-            hookEngine(api, clazz, pipeline)
+            hookEngine(api, clazz, pipeline, reporter)
         }
     }
 
-    private fun hookEngine(api: HookApi, engine: Class<*>, pipeline: Pipeline) {
+    private fun hookEngine(
+        api: HookApi,
+        engine: Class<*>,
+        pipeline: Pipeline,
+        reporter: StatsReporter,
+    ) {
         if (!installed.compareAndSet(false, true)) return
         val entry = engine.declaredMethods.firstOrNull { isEntry(it) }
         if (entry == null) {
@@ -50,7 +60,7 @@ object KmpWireHook {
             args[handlerIndex] = Proxy.newProxyInstance(
                 original.javaClass.classLoader,
                 original.javaClass.interfaces,
-                HandlerProxy(original, pipeline, api),
+                HandlerProxy(original, pipeline, api, reporter),
             )
         }
         api.log(
@@ -77,6 +87,7 @@ object KmpWireHook {
         private val original: Any,
         private val pipeline: Pipeline,
         private val api: HookApi,
+        private val reporter: StatsReporter,
     ) : InvocationHandler {
         override fun invoke(proxy: Any, method: Method, args: Array<out Any?>?): Any? {
             when (method.name) {
@@ -87,10 +98,13 @@ object KmpWireHook {
 
             if (method.name == "onNext" && args?.size == 1 && args[0] is ByteArray) {
                 val bytes = args[0] as ByteArray
+                var dropped = 0
                 val pruned = WirePruner.prune(bytes) { views ->
                     val result = pipeline.filter(views)
+                    dropped = views.size - result.keptIndices.size
                     views.indices.map { it in result.keptIndices }
                 }
+                if (dropped > 0) reporter.add(dropped)
                 logBatch(bytes, pruned)
                 return method.invoke(original, pruned)
             }

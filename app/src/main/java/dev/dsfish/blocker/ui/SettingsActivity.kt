@@ -14,12 +14,14 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import dev.dsfish.blocker.core.rule.BuiltinPresets
+import dev.dsfish.blocker.stats.StatsStore
 import dev.dsfish.blocker.xposed.Prefs
 
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var prefs: SharedPreferences
     private lateinit var status: TextView
+    private lateinit var statsView: TextView
 
     private lateinit var ruleEnabled: SwitchCompat
     private lateinit var scoreEnabled: SwitchCompat
@@ -43,6 +45,11 @@ class SettingsActivity : AppCompatActivity() {
         setContentView(scroll)
 
         root.addView(title("大肥鱼净化器"))
+        statsView = TextView(this).apply {
+            textSize = 17f
+            setPadding(0, dp(4), 0, dp(12))
+        }
+        root.addView(statsView)
         root.addView(
             hint(
                 "在评论交给界面之前把目标评论摘掉。两套引擎可单独或同时使用：\n" +
@@ -125,6 +132,17 @@ class SettingsActivity : AppCompatActivity() {
         root.addView(openScope)
 
         refreshStatus()
+        renderStats()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::statsView.isInitialized) renderStats()
+    }
+
+    private fun renderStats() {
+        val stats = StatsStore.read(this)
+        statsView.text = "累计屏蔽 ${stats.total} 条（国内 ${stats.cn} · 国际 ${stats.intl}）"
     }
 
     private fun refreshStatus() {
