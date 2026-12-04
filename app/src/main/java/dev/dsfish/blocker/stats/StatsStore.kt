@@ -35,6 +35,11 @@ object StatsStore {
         return Snapshot(total, cn, intl)
     }
 
+    @Synchronized
+    fun reset(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+
     const val PACKAGE_CN = "tv.danmaku.bili"
     const val PACKAGE_INTL = "com.bilibili.app.in"
 }

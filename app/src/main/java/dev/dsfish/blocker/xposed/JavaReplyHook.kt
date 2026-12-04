@@ -10,6 +10,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * 不硬编码具体类名，凡是「无参、返回 List<ReplyInfo>」的 getter 全部接管，
  * 这样 MainListReply / DetailListReply / DialogListReply / ReplyInfo 一次覆盖。
+ * 判定用的是 [PipelineHolder] 里的当前管线，配置晚到也能生效。
  */
 object JavaReplyHook {
     private const val REPLY_INFO = "com.bapis.bilibili.main.community.reply.v1.ReplyInfo"
@@ -29,17 +30,10 @@ object JavaReplyHook {
     private val hooked = ConcurrentHashMap.newKeySet<String>()
     private var lastLogAt = 0L
 
-    fun install(
-        api: HookApi,
-        classLoader: ClassLoader,
-        pipeline: Pipeline,
-        reporter: StatsReporter,
-    ) {
-        if (!pipeline.isEnabled) return
-
+    fun install(api: HookApi, classLoader: ClassLoader, reporter: StatsReporter) {
         val immediate = runCatching { Class.forName(REPLY_INFO, false, classLoader) }.getOrNull()
         if (immediate != null) {
-            hookFamily(api, classLoader, immediate, pipeline, reporter)
+            hookFamily(api, classLoader, immediate, reporter)
         } else {
             api.log("ReplyInfo 尚未加载，开始轮询")
         }
@@ -48,7 +42,7 @@ object JavaReplyHook {
             val replyInfo = runCatching { Class.forName(REPLY_INFO, false, classLoader) }.getOrNull()
                 ?: return@watch
             if (clazz == replyInfo || clazz.name.startsWith("com.bapis.bilibili.main.community.reply.")) {
-                hookClass(api, clazz, replyInfo, pipeline, reporter)
+                hookClass(api, clazz, replyInfo, reporter)
             }
         }
     }
@@ -57,13 +51,12 @@ object JavaReplyHook {
         api: HookApi,
         classLoader: ClassLoader,
         replyInfo: Class<*>,
-        pipeline: Pipeline,
         reporter: StatsReporter,
     ) {
-        hookClass(api, replyInfo, replyInfo, pipeline, reporter)
+        hookClass(api, replyInfo, replyInfo, reporter)
         CANDIDATES.drop(1).forEach { name ->
             runCatching { Class.forName(name, false, classLoader) }.getOrNull()?.let {
-                hookClass(api, it, replyInfo, pipeline, reporter)
+                hookClass(api, it, replyInfo, reporter)
             }
         }
     }
@@ -72,7 +65,6 @@ object JavaReplyHook {
         api: HookApi,
         clazz: Class<*>,
         replyInfo: Class<*>,
-        pipeline: Pipeline,
         reporter: StatsReporter,
     ) {
         clazz.declaredMethods
@@ -81,7 +73,7 @@ object JavaReplyHook {
                 val key = clazz.name + "#" + method.name
                 if (!hooked.add(key)) return@forEach
                 val ok = api.hookAfter(method) { result, _ ->
-                    val filtered = filter(result, pipeline)
+                    val filtered = filter(result)
                     val before = (result as? List<*>)?.size ?: 0
                     val after = (filtered as? List<*>)?.size ?: before
                     if (after < before) reporter.add(before - after)
@@ -107,7 +99,8 @@ object JavaReplyHook {
         api.log("batch $source $before -> $after")
     }
 
-    private fun filter(result: Any?, pipeline: Pipeline): Any? {        val list = result as? List<*> ?: return result
+    private fun filter(result: Any?): Any? {
+        val list = result as? List<*> ?: return result
         if (list.isEmpty()) return result
 
         val views = ArrayList<dev.dsfish.blocker.core.CommentView>(list.size)
@@ -116,6 +109,7 @@ object JavaReplyHook {
             views.add(view)
         }
 
+        val pipeline: Pipeline = PipelineHolder.get()
         val filtered = pipeline.filter(views)
         if (filtered.keptIndices.size == list.size) return result
 

@@ -2,7 +2,11 @@ package dev.dsfish.blocker.ui
 
 import android.content.SharedPreferences
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
@@ -11,6 +15,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import dev.dsfish.blocker.BuildConfig
@@ -23,6 +29,11 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var prefs: SharedPreferences
     private lateinit var status: TextView
     private lateinit var statsView: TextView
+    private lateinit var summaryView: TextView
+
+    private val saveHandler = Handler(Looper.getMainLooper())
+    private val saveRunnable = Runnable { if (bound) save(silent = true) }
+    private var bound = false
 
     private lateinit var ruleEnabled: SwitchCompat
     private lateinit var scoreEnabled: SwitchCompat
@@ -51,6 +62,11 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(0, dp(4), 0, dp(12))
         }
         root.addView(statsView)
+        summaryView = TextView(this).apply {
+            textSize = 13f
+            setPadding(0, 0, 0, dp(8))
+        }
+        root.addView(summaryView)
         root.addView(
             hint(
                 "在评论交给界面之前把目标评论摘掉。两套引擎可单独或同时使用：\n" +
@@ -81,6 +97,7 @@ class SettingsActivity : AppCompatActivity() {
             val box = CheckBox(this).apply {
                 text = "${preset.name} · ${preset.desc}"
                 isChecked = prefs.getBoolean(Prefs.presetKey(preset.id), preset.defaultEnabled)
+                setOnCheckedChangeListener { _, _ -> scheduleSave() }
             }
             presetBoxes[preset.id] = box
             root.addView(box)
@@ -103,6 +120,7 @@ class SettingsActivity : AppCompatActivity() {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                     thresholdLabel.text = "评分阈值：${progress + 40}（越低越激进）"
+                    scheduleSave()
                 }
 
                 override fun onStartTrackingTouch(bar: SeekBar?) = Unit
@@ -132,12 +150,34 @@ class SettingsActivity : AppCompatActivity() {
         refresh.setOnClickListener { renderStats() }
         root.addView(refresh)
 
+        val reset = Button(this).apply { text = "清零计数" }
+        reset.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setMessage("确定把累计屏蔽数清零？")
+                .setPositiveButton("清零") { _, _ ->
+                    StatsStore.reset(this)
+                    renderStats()
+                    Toast.makeText(this, "已清零", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+        root.addView(reset)
+
         val openScope = Button(this).apply { text = "查看框架状态" }
         openScope.setOnClickListener { refreshStatus() }
         root.addView(openScope)
 
         refreshStatus()
         renderStats()
+        bound = true
+        renderSummary()
+    }
+
+    override fun onPause() {
+        saveHandler.removeCallbacks(saveRunnable)
+        if (bound) save(silent = true)
+        super.onPause()
     }
 
     override fun onResume() {
@@ -166,7 +206,7 @@ class SettingsActivity : AppCompatActivity() {
         status.text = text
     }
 
-    private fun save() {
+    private fun save(silent: Boolean = false) {
         val editor = prefs.edit()
         fill(editor)
         editor.apply()
@@ -177,9 +217,26 @@ class SettingsActivity : AppCompatActivity() {
             fill(remoteEditor)
             remoteEditor.apply()
         }
-        refreshStatus()
-        status.text = "${status.text}\n\n已保存，重启 B 站后生效。"
+        renderSummary()
+        if (!silent) Toast.makeText(this, "已保存，重启 B 站后生效", Toast.LENGTH_SHORT).show()
     }
+
+    private fun scheduleSave() {
+        if (!bound) return
+        saveHandler.removeCallbacks(saveRunnable)
+        saveHandler.postDelayed(saveRunnable, 300)
+    }
+
+    private fun renderSummary() {
+        if (!::summaryView.isInitialized) return
+        val presets = presetBoxes.filterValues { it.isChecked }.keys.joinToString(",").ifEmpty { "无" }
+        val rules = ruleText.text.lines().count { it.isNotBlank() && !it.trim().startsWith("#") }
+        summaryView.text = "当前：规则 ${onOff(ruleEnabled.isChecked)} · 评分 ${onOff(scoreEnabled.isChecked)} · " +
+            "FP4 ${onOff(switches[Prefs.FP4]?.isChecked == true)} · 阈值 ${thresholdBar.progress + 40} · " +
+            "预设 $presets · 自定义规则 $rules 条"
+    }
+
+    private fun onOff(value: Boolean): String = if (value) "开" else "关"
 
     private fun fill(editor: SharedPreferences.Editor) {
         editor.putBoolean(Prefs.RULE_ENABLED, ruleEnabled.isChecked)
@@ -226,6 +283,7 @@ class SettingsActivity : AppCompatActivity() {
         val view = SwitchCompat(this).apply {
             text = label
             isChecked = prefs.getBoolean(key, default)
+            setOnCheckedChangeListener { _, _ -> scheduleSave() }
         }
         switches[key] = view
         parent.addView(view, LinearLayout.LayoutParams(-1, -2))
@@ -248,6 +306,11 @@ class SettingsActivity : AppCompatActivity() {
                 minLines = 3
                 gravity = android.view.Gravity.TOP or android.view.Gravity.START
             }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) = scheduleSave()
+            })
         }
         parent.addView(edit, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
         return edit

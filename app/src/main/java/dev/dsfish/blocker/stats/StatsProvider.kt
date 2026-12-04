@@ -61,19 +61,14 @@ class StatsProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
     ): Int = 0
 
-    private fun isTrusted(uid: Int, context: Context): Boolean {
-        if (uid == android.os.Process.myUid()) return true
-        val pm = context.packageManager
-        return TRUSTED_PACKAGES.any { pkg ->
-            runCatching { pm.getPackageUid(pkg, 0) == uid }.getOrDefault(false)
-        }
-    }
+    private fun isTrusted(uid: Int, context: Context): Boolean =
+        TrustedSenders.isTrusted(context, uid, null)
 
     companion object {
         const val AUTHORITY_SUFFIX = ".stats"
         const val METHOD_ADD = "add"
         const val EXTRA_COUNT = "n"
         const val EXTRA_PACKAGE = "pkg"
-        val TRUSTED_PACKAGES = listOf(StatsStore.PACKAGE_CN, StatsStore.PACKAGE_INTL)
+        val TRUSTED_PACKAGES = TrustedSenders.PACKAGES
     }
 }

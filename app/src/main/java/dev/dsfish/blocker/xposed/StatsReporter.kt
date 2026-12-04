@@ -1,6 +1,5 @@
 package dev.dsfish.blocker.xposed
 
-import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -25,8 +24,6 @@ class StatsReporter(
     private val executor = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "DSFish-Stats").apply { isDaemon = true }
     }
-    @Volatile
-    private var context: Context? = null
 
     fun start() {
         if (!started.compareAndSet(false, true)) return
@@ -51,6 +48,7 @@ class StatsReporter(
                 putExtra(StatsReceiver.EXTRA_COUNT, count)
                 putExtra(StatsReceiver.EXTRA_PACKAGE, packageName)
                 addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
             }
             ctx.sendBroadcast(intent)
             true
@@ -58,13 +56,5 @@ class StatsReporter(
         if (!ok) pending.addAndGet(count)
     }
 
-    private fun appContext(): Context? {
-        context?.let { return it }
-        val app = runCatching {
-            val thread = Class.forName("android.app.ActivityThread")
-            thread.getMethod("currentApplication").invoke(null) as? Application
-        }.getOrNull()
-        if (app != null) context = app
-        return app
-    }
+    private fun appContext(): Context? = HostContext.get()
 }

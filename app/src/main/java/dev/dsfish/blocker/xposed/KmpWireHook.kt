@@ -9,7 +9,7 @@ import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 新链路（9.14+ Compose 评论页）：gRPC 引擎把响应字节交给 handler。
+ * 新链路（Compose 评论页）：gRPC 引擎把响应字节交给 handler。
  * 在引擎入口把 handler 包一层 Proxy，收到字节后先剪枝再委托。
  */
 object KmpWireHook {
@@ -17,30 +17,18 @@ object KmpWireHook {
     private val installed = AtomicBoolean(false)
     private var lastLogAt = 0L
 
-    fun install(
-        api: HookApi,
-        classLoader: ClassLoader,
-        pipeline: Pipeline,
-        reporter: StatsReporter,
-    ) {
-        if (!pipeline.isEnabled) return
-
+    fun install(api: HookApi, classLoader: ClassLoader, reporter: StatsReporter) {
         val immediate = runCatching { Class.forName(ENGINE, false, classLoader) }.getOrNull()
         if (immediate != null) {
-            hookEngine(api, immediate, pipeline, reporter)
+            hookEngine(api, immediate, reporter)
             return
         }
         ClassPoller.watch(classLoader, listOf(ENGINE), 60_000) { clazz ->
-            hookEngine(api, clazz, pipeline, reporter)
+            hookEngine(api, clazz, reporter)
         }
     }
 
-    private fun hookEngine(
-        api: HookApi,
-        engine: Class<*>,
-        pipeline: Pipeline,
-        reporter: StatsReporter,
-    ) {
+    private fun hookEngine(api: HookApi, engine: Class<*>, reporter: StatsReporter) {
         if (!installed.compareAndSet(false, true)) return
         val entry = engine.declaredMethods.firstOrNull { isEntry(it) }
         if (entry == null) {
@@ -60,7 +48,7 @@ object KmpWireHook {
             args[handlerIndex] = Proxy.newProxyInstance(
                 original.javaClass.classLoader,
                 original.javaClass.interfaces,
-                HandlerProxy(original, pipeline, api, reporter),
+                HandlerProxy(original, api, reporter),
             )
         }
         api.log(
@@ -85,7 +73,6 @@ object KmpWireHook {
 
     private class HandlerProxy(
         private val original: Any,
-        private val pipeline: Pipeline,
         private val api: HookApi,
         private val reporter: StatsReporter,
     ) : InvocationHandler {
@@ -99,6 +86,7 @@ object KmpWireHook {
             if (method.name == "onNext" && args?.size == 1 && args[0] is ByteArray) {
                 val bytes = args[0] as ByteArray
                 var dropped = 0
+                val pipeline: Pipeline = PipelineHolder.get()
                 val pruned = WirePruner.prune(bytes) { views ->
                     val result = pipeline.filter(views)
                     dropped = views.size - result.keptIndices.size
