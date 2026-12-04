@@ -21,4 +21,6 @@
 
     <color name="badge_background">#7C2A4C</color>
     <color name="badge_text">#FFD9E2</color>
+
+    <color name="status_warn">#F2B45A</color>
 </resources>

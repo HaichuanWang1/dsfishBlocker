@@ -22,4 +22,7 @@
 
     <color name="badge_background">#FFD9E2</color>
     <color name="badge_text">#8C1D45</color>
+
+    <!-- 未验证（计数为 0）状态用的琥珀色 -->
+    <color name="status_warn">#A96500</color>
 </resources>

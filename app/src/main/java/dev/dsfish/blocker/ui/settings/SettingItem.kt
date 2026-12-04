@@ -3,6 +3,12 @@ package dev.dsfish.blocker.ui.settings
 import androidx.annotation.DrawableRes
 
 /**
+ * 模块的三种健康状态：正常、已激活但还没有计数（未验证）、框架异常。
+ * 累计卡和状态行共用它，保证两处不会给出互相矛盾的说法。
+ */
+enum class Health { ACTIVE, UNVERIFIED, ERROR }
+
+/**
  * 设置页的一行。列表完全由数据驱动：
  * 只读的 value 字段决定显示，交互通过 [SettingEvent] 回传给 Activity，
  * 所以重建列表不会因为 lambda 变化而误判 Diff。
@@ -23,19 +29,21 @@ sealed interface SettingItem {
         val total: Int,
         val cn: Int,
         val intl: Int,
+        val health: Health,
+        val caption: String,
     ) : SettingItem {
         override val id: String = "hero"
-        override val signature: String = "hero|$total|$cn|$intl"
-        override val searchText: String = "累计屏蔽 计数 统计 国内 国际 $total $cn $intl"
+        override val signature: String = "hero|$total|$cn|$intl|$health|$caption"
+        override val searchText: String = "累计屏蔽 计数 统计 国内 国际 $total $cn $intl $caption"
     }
 
     data class Status(
         val title: String,
         val detail: String,
-        val ok: Boolean,
+        val health: Health,
     ) : SettingItem {
         override val id: String = "status"
-        override val signature: String = "status|$ok|$title|$detail"
+        override val signature: String = "status|$health|$title|$detail"
         override val searchText: String = "框架 状态 连接 $title $detail"
     }
 

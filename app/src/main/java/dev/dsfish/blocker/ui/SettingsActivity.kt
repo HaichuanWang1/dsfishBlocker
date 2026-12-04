@@ -1,15 +1,21 @@
 package dev.dsfish.blocker.ui
 
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.method.LinkMovementMethod
 import android.util.Log
 import android.view.View
 import android.view.inputmethod.InputMethodManager
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.text.HtmlCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -26,6 +32,7 @@ import dev.dsfish.blocker.core.RuleMode
 import dev.dsfish.blocker.core.rule.BuiltinPresets
 import dev.dsfish.blocker.databinding.ActivitySettingsBinding
 import dev.dsfish.blocker.stats.StatsStore
+import dev.dsfish.blocker.ui.settings.Health
 import dev.dsfish.blocker.ui.settings.RuleEditorActivity
 import dev.dsfish.blocker.ui.settings.SettingEvent
 import dev.dsfish.blocker.ui.settings.SettingItem
@@ -175,7 +182,8 @@ class SettingsActivity : AppCompatActivity() {
     // ---------------- 列表 ----------------
 
     private fun rebuild() {
-        allItems = SettingsItems.build(state, StatsStore.read(this), statusInfo())
+        val stats = StatsStore.read(this)
+        allItems = SettingsItems.build(state, stats, statusInfo(stats))
         applyItems()
     }
 
@@ -395,6 +403,7 @@ class SettingsActivity : AppCompatActivity() {
             SettingsItems.ACTION_RESET_DEFAULTS -> confirmResetDefaults()
             SettingsItems.ACTION_YUBAGU -> toggleYubagu()
             SettingsItems.ACTION_ABOUT -> showAbout()
+            SettingsItems.ACTION_REPO -> openRepo()
         }
     }
 
@@ -446,7 +455,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun showFrameworkDialog() {
-        val info = statusInfo()
+        val info = statusInfo(StatsStore.read(this))
         val service = ServiceBridge.service
         val detail = buildString {
             appendLine(info.title)
@@ -494,40 +503,84 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun showAbout() {
-        MaterialAlertDialogBuilder(this)
+        val message = HtmlCompat.fromHtml(
+            "在评论数据交给界面前把它摘掉，所以不会先闪一下再消失。<br><br>" +
+                "判定顺序：<br>" +
+                "白名单 → 手动黑名单 → 置顶保护 → 例外 → 规则 → 直判 → 评分 → 删除率上限<br><br>" +
+                "配置和计数都只存在本机，不联网、不上传。<br>" +
+                "版本 ${BuildConfig.VERSION_NAME} · GPL-3.0<br><br>" +
+                "开源仓库：<a href=\"${SettingsItems.REPO_URL}\">" +
+                "github.com/HaichuanWang1/dsfishBlocker</a>",
+            HtmlCompat.FROM_HTML_MODE_LEGACY,
+        )
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle("关于大肥鱼净化器")
-            .setMessage(
-                "在评论数据交给界面前把它摘掉，所以不会先闪一下再消失。\n\n" +
-                    "判定顺序：\n" +
-                    "白名单 → 手动黑名单 → 置顶保护 → 例外 → 规则 → 直判 → 评分 → 删除率上限\n\n" +
-                    "配置和计数都只存在本机，不联网、不上传。\n" +
-                    "版本 ${BuildConfig.VERSION_NAME}",
-            )
+            .setMessage(message)
             .setPositiveButton("知道了", null)
             .show()
+        dialog.findViewById<TextView>(android.R.id.message)?.apply {
+            movementMethod = LinkMovementMethod.getInstance()
+            setLinkTextColor(ContextCompat.getColor(context, R.color.brand_primary))
+        }
+    }
+
+    private fun openRepo() {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SettingsItems.REPO_URL)))
+        }.onFailure {
+            Toast.makeText(
+                this,
+                "没有可用的浏览器，仓库地址：${SettingsItems.REPO_URL}",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
     }
 
     // ---------------- 状态 ----------------
 
-    private fun statusInfo(): StatusInfo {
+    private fun statusInfo(stats: StatsStore.Snapshot): StatusInfo {
         if (BuildConfig.FLAVOR == "legacy") {
-            return StatusInfo(
-                title = "旧版框架 · 本地配置",
-                detail = "经典 Xposed API：配置写在模块本地，B 站启动时读取，不依赖服务连接。",
-                ok = true,
-            )
+            return if (stats.total > 0) {
+                StatusInfo(
+                    title = "旧版框架 · 本地配置",
+                    detail = "经典 Xposed API：配置写在模块本地，B 站启动时读取，不依赖服务连接。",
+                    health = Health.ACTIVE,
+                )
+            } else {
+                StatusInfo(
+                    title = "旧版框架 · 等待验证",
+                    detail = "经典 Xposed API 没有服务连接状态可查；打开 B 站后计数开始上涨，就说明模块生效。",
+                    health = Health.UNVERIFIED,
+                )
+            }
         }
         val service = ServiceBridge.service
             ?: return StatusInfo(
                 title = "未连接 LSPosed 服务",
                 detail = "设置仍会保存，但可能只对下次启动生效。请确认模块已启用并勾选作用域。",
-                ok = false,
+                health = Health.ERROR,
             )
-        return StatusInfo(
-            title = "已连接 ${service.frameworkName}",
-            detail = "API ${service.apiVersion} · 作用域 ${service.scope.size} 个",
-            ok = true,
-        )
+        if (service.scope.isEmpty()) {
+            return StatusInfo(
+                title = "未设置作用域",
+                detail = "LSPosed 已连接，但模块还没勾选 B 站。请在 LSPosed 里给本模块勾上国内版 / 国际版。",
+                health = Health.ERROR,
+            )
+        }
+        return if (stats.total > 0) {
+            StatusInfo(
+                title = "已连接 ${service.frameworkName}",
+                detail = "API ${service.apiVersion} · 作用域 ${service.scope.size} 个 · 已产生屏蔽记录",
+                health = Health.ACTIVE,
+            )
+        } else {
+            StatusInfo(
+                title = "已激活 · 等待验证",
+                detail = "已连上 ${service.frameworkName}（API ${service.apiVersion}），但计数还是 0。" +
+                    "打开 B 站评论区，数字开始上涨就说明生效。",
+                health = Health.UNVERIFIED,
+            )
+        }
     }
 
     // ---------------- 搜索框 ----------------

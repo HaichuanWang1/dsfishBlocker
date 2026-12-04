@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
 data class StatusInfo(
     val title: String,
     val detail: String,
-    val ok: Boolean,
+    val health: Health,
 )
 
 /**
@@ -31,14 +31,17 @@ object SettingsItems {
     const val ACTION_RESET_DEFAULTS = "action:reset_defaults"
     const val ACTION_YUBAGU = "action:yubagu"
     const val ACTION_ABOUT = "action:about"
+    const val ACTION_REPO = "action:repo"
+
+    const val REPO_URL = "https://github.com/HaichuanWang1/dsfishBlocker"
 
     fun build(
         state: FilterConfig,
         stats: StatsStore.Snapshot,
         status: StatusInfo,
     ): List<SettingItem> = buildList {
-        add(SettingItem.Hero(stats.total, stats.cn, stats.intl))
-        add(SettingItem.Status(status.title, status.detail, status.ok))
+        add(SettingItem.Hero(stats.total, stats.cn, stats.intl, status.health, heroCaption(status.health)))
+        add(SettingItem.Status(status.title, status.detail, status.health))
 
         // ---------------- 引擎 ----------------
         add(
@@ -337,6 +340,14 @@ object SettingsItems {
         )
         add(
             SettingItem.Action(
+                key = ACTION_REPO,
+                title = "项目主页",
+                summary = "GitHub：HaichuanWang1/dsfishBlocker · GPL-3.0",
+                icon = R.drawable.ic_link,
+            ),
+        )
+        add(
+            SettingItem.Action(
                 key = ACTION_RESET_STATS,
                 title = "清空累计屏蔽数",
                 summary = "只清计数，不改任何规则。",
@@ -362,6 +373,12 @@ object SettingsItems {
                     (if (BuildConfig.FLAVOR == "legacy") "旧版框架（API 82）" else "新版框架（API 101+）"),
             ),
         )
+    }
+
+    private fun heroCaption(health: Health): String = when (health) {
+        Health.ACTIVE -> "条 AI 评论在渲染前被摘掉"
+        Health.UNVERIFIED -> "还没有记录，去评论区验证一下"
+        Health.ERROR -> "当前设置没生效，先看下面的状态说明"
     }
 
     private fun rulePreview(text: String, state: FilterConfig): String {

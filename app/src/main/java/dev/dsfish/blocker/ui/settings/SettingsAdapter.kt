@@ -4,6 +4,7 @@ import android.content.res.ColorStateList
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -74,6 +75,16 @@ class SettingsAdapter(
             binding.total.text = format.format(item.total)
             binding.cn.text = "国内版 ${format.format(item.cn)}"
             binding.intl.text = "国际版 ${format.format(item.intl)}"
+            binding.caption.text = item.caption
+
+            val (background, icon, label) = when (item.health) {
+                Health.ACTIVE -> Triple(R.drawable.bg_hero_active, R.drawable.ic_check_circle, "运行中")
+                Health.UNVERIFIED -> Triple(R.drawable.bg_hero_unverified, R.drawable.ic_help_circle, "未验证")
+                Health.ERROR -> Triple(R.drawable.bg_hero_error, R.drawable.ic_cancel_circle, "异常")
+            }
+            binding.root.setBackgroundResource(background)
+            binding.badgeIcon.setImageResource(icon)
+            binding.badgeText.text = label
         }
     }
 
@@ -84,12 +95,24 @@ class SettingsAdapter(
         override fun bind(item: SettingItem.Status) {
             binding.title.text = item.title
             binding.detail.text = item.detail
-            val attr = if (item.ok) {
-                com.google.android.material.R.attr.colorPrimary
-            } else {
-                com.google.android.material.R.attr.colorError
+            binding.icon.setImageResource(
+                when (item.health) {
+                    Health.ACTIVE -> R.drawable.ic_check_circle
+                    Health.UNVERIFIED -> R.drawable.ic_help_circle
+                    Health.ERROR -> R.drawable.ic_cancel_circle
+                },
+            )
+            val color = when (item.health) {
+                Health.ACTIVE -> MaterialColors.getColor(
+                    binding.icon,
+                    com.google.android.material.R.attr.colorPrimary,
+                )
+                Health.UNVERIFIED -> ContextCompat.getColor(binding.icon.context, R.color.status_warn)
+                Health.ERROR -> MaterialColors.getColor(
+                    binding.icon,
+                    com.google.android.material.R.attr.colorError,
+                )
             }
-            val color = MaterialColors.getColor(binding.icon, attr)
             binding.icon.imageTintList = ColorStateList.valueOf(color)
         }
     }
