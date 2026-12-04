@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 品牌色：蓝紫主色 + B 站粉做点缀 -->
+    <color name="brand_primary">#2F5BEA</color>
+    <color name="brand_on_primary">#FFFFFF</color>
+    <color name="brand_primary_container">#DDE2FF</color>
+    <color name="brand_on_primary_container">#001453</color>
+
+    <color name="brand_secondary">#B0315F</color>
+    <color name="brand_on_secondary">#FFFFFF</color>
+    <color name="brand_secondary_container">#FFD9E2</color>
+    <color name="brand_on_secondary_container">#3F001F</color>
+
+    <color name="app_background">#F5F6FB</color>
+    <color name="app_on_background">#1A1B21</color>
+    <color name="app_surface">#FFFFFF</color>
+    <color name="app_on_surface">#1A1B21</color>
+    <color name="app_surface_variant">#E6E8F2</color>
+    <color name="app_on_surface_variant">#4A4D5A</color>
+    <color name="app_outline">#C7CAD8</color>
+    <color name="app_outline_variant">#E3E5F0</color>
+
+    <color name="badge_background">#FFD9E2</color>
+    <color name="badge_text">#8C1D45</color>
+</resources>

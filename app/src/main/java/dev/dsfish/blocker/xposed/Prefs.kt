@@ -79,6 +79,37 @@ object Prefs {
             .mapNotNull { it.trim().toLongOrNull() }
             .toSet()
 
+    /** 与 [read] 对称：设置页只改一份 FilterConfig，写回时统一落到 SharedPreferences。 */
+    fun write(editor: SharedPreferences.Editor, config: FilterConfig) {
+        editor.putBoolean(RULE_ENABLED, config.ruleEnabled)
+        editor.putBoolean(SCORE_ENABLED, config.scoreEnabled)
+        editor.putString(RULE_TEXT, config.ruleText)
+        editor.putString(EXCEPTION_TEXT, config.exceptionText)
+        editor.putString(RULE_MODE, config.ruleMode.name)
+        editor.putString(DEFAULT_FIELD, config.defaultField.name)
+
+        editor.putInt(THRESHOLD, config.threshold)
+        editor.putBoolean(FP1, config.fastPath.fp1NameFish)
+        editor.putBoolean(FP2, config.fastPath.fp2NameFishWithAt)
+        editor.putBoolean(FP3, config.fastPath.fp3Summon)
+        editor.putBoolean(FP4, config.fastPath.fp4AnyAt)
+
+        editor.putBoolean(PROTECT_LEVEL5, config.protectLevel5)
+        editor.putBoolean(PROTECT_OFFICIAL, config.protectOfficial)
+        editor.putBoolean(PROTECT_UP, config.protectUp)
+        editor.putBoolean(RULE_HONORS_GUARDS, config.ruleHonorsGuards)
+        editor.putBoolean(KEEP_PINNED, config.keepPinned)
+        editor.putFloat(MAX_DROP_RATIO, config.maxAutoDropRatio.toFloat())
+        editor.putBoolean(MARK_ONLY, config.markOnly)
+
+        editor.putString(WHITELIST, config.whitelist.joinToString(","))
+        editor.putString(BLOCKLIST, config.blocklist.joinToString(","))
+
+        BuiltinPresets.list.forEach { preset ->
+            editor.putBoolean(presetKey(preset.id), preset.id in config.presetIds)
+        }
+    }
+
     fun parseField(raw: String): MatchField = when (raw.uppercase()) {
         "NAME" -> MatchField.NAME
         "TEXT" -> MatchField.TEXT

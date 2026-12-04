@@ -1,320 +1,548 @@
 package dev.dsfish.blocker.ui
 
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.text.Editable
-import android.text.InputType
-import android.text.TextWatcher
-import android.view.ViewGroup
-import android.widget.Button
-import android.widget.CheckBox
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.SeekBar
-import android.widget.TextView
+import android.util.Log
+import android.view.View
+import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.SwitchCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.updatePadding
+import androidx.core.widget.doAfterTextChanged
+import androidx.recyclerview.widget.LinearLayoutManager
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.dsfish.blocker.BuildConfig
-import dev.dsfish.blocker.core.rule.BuiltinPresets
+import dev.dsfish.blocker.R
+import dev.dsfish.blocker.core.FilterConfig
+import dev.dsfish.blocker.core.RuleMode
+import dev.dsfish.blocker.databinding.ActivitySettingsBinding
 import dev.dsfish.blocker.stats.StatsStore
+import dev.dsfish.blocker.ui.settings.RuleEditorActivity
+import dev.dsfish.blocker.ui.settings.SettingEvent
+import dev.dsfish.blocker.ui.settings.SettingItem
+import dev.dsfish.blocker.ui.settings.SettingsAdapter
+import dev.dsfish.blocker.ui.settings.SettingsItems
+import dev.dsfish.blocker.ui.settings.StatusInfo
 import dev.dsfish.blocker.xposed.Prefs
+import io.github.libxposed.service.XposedService
+import java.util.concurrent.TimeUnit
 
 class SettingsActivity : AppCompatActivity() {
 
+    private lateinit var binding: ActivitySettingsBinding
     private lateinit var prefs: SharedPreferences
-    private lateinit var status: TextView
-    private lateinit var statsView: TextView
-    private lateinit var summaryView: TextView
+    private lateinit var adapter: SettingsAdapter
 
-    private val saveHandler = Handler(Looper.getMainLooper())
-    private val saveRunnable = Runnable { if (bound) save(silent = true) }
+    private var state: FilterConfig = FilterConfig()
+    private var allItems: List<SettingItem> = emptyList()
+    private var query: String = ""
     private var bound = false
 
-    private lateinit var ruleEnabled: SwitchCompat
-    private lateinit var scoreEnabled: SwitchCompat
-    private lateinit var ruleText: EditText
-    private lateinit var exceptionText: EditText
-    private lateinit var thresholdLabel: TextView
-    private lateinit var thresholdBar: SeekBar
+    private val handler = Handler(Looper.getMainLooper())
+    private val persistRunnable = Runnable { persistNow() }
+    private val subtitleResetRunnable = Runnable { binding.toolbar.subtitle = DEFAULT_SUBTITLE }
 
-    private val presetBoxes = LinkedHashMap<String, CheckBox>()
-    private val switches = LinkedHashMap<String, SwitchCompat>()
+    private val serviceListener: (XposedService?) -> Unit = {
+        runOnUiThread {
+            if (!isFinishing && ::adapter.isInitialized) rebuild()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+
+        binding = ActivitySettingsBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
         prefs = getSharedPreferences(Prefs.LOCAL, MODE_PRIVATE)
+        state = Prefs.read(prefs)
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(32))
-        }
-        val scroll = ScrollView(this).apply { addView(root) }
-        setContentView(scroll)
+        setupWindow()
+        setupToolbar()
+        setupSearch()
+        setupList()
 
-        root.addView(title("大肥鱼净化器"))
-        statsView = TextView(this).apply {
-            textSize = 17f
-            setPadding(0, dp(4), 0, dp(12))
-        }
-        root.addView(statsView)
-        summaryView = TextView(this).apply {
-            textSize = 13f
-            setPadding(0, 0, 0, dp(8))
-        }
-        root.addView(summaryView)
-        root.addView(
-            hint(
-                "在评论交给界面之前把目标评论摘掉。两套引擎可单独或同时使用：\n" +
-                    "顺序：白名单 → 手动黑名单 → 例外 → 规则 → 直判 → 评分 → 删除率上限。",
-            ),
-        )
-
-        // ---------------- A. 规则过滤 ----------------
-        root.addView(section("A · 关键词 / 正则过滤"))
-        ruleEnabled = switchRow(root, "启用规则过滤", Prefs.RULE_ENABLED, true)
-        ruleText = editRow(
-            root,
-            "自定义规则（每行一条，# 开头为注释）",
-            prefs.getString(Prefs.RULE_TEXT, "").orEmpty(),
-            "肥鱼\nname:鲸\ntext:re:^\\d+[.、]\\s",
-            multiline = true,
-        )
-        exceptionText = editRow(
-            root,
-            "例外（命中即保留，优先级最高）",
-            prefs.getString(Prefs.EXCEPTION_TEXT, "").orEmpty(),
-            "name:官方\nmid:12345678",
-            multiline = true,
-        )
-
-        root.addView(subTitle("内置预设"))
-        BuiltinPresets.list.forEach { preset ->
-            val box = CheckBox(this).apply {
-                text = "${preset.name} · ${preset.desc}"
-                isChecked = prefs.getBoolean(Prefs.presetKey(preset.id), preset.defaultEnabled)
-                setOnCheckedChangeListener { _, _ -> scheduleSave() }
-            }
-            presetBoxes[preset.id] = box
-            root.addView(box)
-        }
-
-        // ---------------- B. 评分判定 ----------------
-        root.addView(section("B · 评分判定"))
-        scoreEnabled = switchRow(root, "启用评分判定", Prefs.SCORE_ENABLED, true)
-
-        root.addView(subTitle("直判通道"))
-        switchRow(root, "FP1 昵称直接命中身份词（肥鱼 / 鲸娘 / 本鲸）", Prefs.FP1, true)
-        switchRow(root, "FP2 昵称含鱼/鲸 且正文含 @", Prefs.FP2, true)
-        switchRow(root, "FP3 评论 @ 了已判定的大肥鱼", Prefs.FP3, true)
-        switchRow(root, "FP4 正文含 @ 即判（激进，误伤高）", Prefs.FP4, false)
-
-        thresholdLabel = subTitle("评分阈值：${prefs.getInt(Prefs.THRESHOLD, 60)}")
-        thresholdBar = SeekBar(this).apply {
-            max = 40
-            progress = (prefs.getInt(Prefs.THRESHOLD, 60) - 40).coerceIn(0, 40)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    thresholdLabel.text = "评分阈值：${progress + 40}（越低越激进）"
-                    scheduleSave()
-                }
-
-                override fun onStartTrackingTouch(bar: SeekBar?) = Unit
-                override fun onStopTrackingTouch(bar: SeekBar?) = Unit
-            })
-        }
-        root.addView(thresholdLabel)
-        root.addView(thresholdBar)
-
-        root.addView(subTitle("保护规则"))
-        switchRow(root, "Lv5 及以上直接放行", Prefs.PROTECT_LEVEL5, true)
-        switchRow(root, "官方认证账号放行", Prefs.PROTECT_OFFICIAL, true)
-        switchRow(root, "UP 主本人放行", Prefs.PROTECT_UP, true)
-        switchRow(root, "规则也遵守以上保护", Prefs.RULE_HONORS_GUARDS, false)
-        switchRow(root, "保留置顶评论", Prefs.KEEP_PINNED, true)
-
-        root.addView(subTitle("调试"))
-        switchRow(root, "只记录不删除（灰度）", Prefs.MARK_ONLY, false)
-
-        status = hint("").also { root.addView(it) }
-
-        val save = Button(this).apply { text = "保存" }
-        save.setOnClickListener { save() }
-        root.addView(save)
-
-        val refresh = Button(this).apply { text = "刷新计数" }
-        refresh.setOnClickListener { renderStats() }
-        root.addView(refresh)
-
-        val reset = Button(this).apply { text = "清零计数" }
-        reset.setOnClickListener {
-            AlertDialog.Builder(this)
-                .setMessage("确定把累计屏蔽数清零？")
-                .setPositiveButton("清零") { _, _ ->
-                    StatsStore.reset(this)
-                    renderStats()
-                    Toast.makeText(this, "已清零", Toast.LENGTH_SHORT).show()
-                }
-                .setNegativeButton("取消", null)
-                .show()
-        }
-        root.addView(reset)
-
-        val openScope = Button(this).apply { text = "查看框架状态" }
-        openScope.setOnClickListener { refreshStatus() }
-        root.addView(openScope)
-
-        refreshStatus()
-        renderStats()
         bound = true
-        renderSummary()
+        rebuild()
     }
 
-    override fun onPause() {
-        saveHandler.removeCallbacks(saveRunnable)
-        if (bound) save(silent = true)
-        super.onPause()
+    override fun onStart() {
+        super.onStart()
+        ServiceBridge.addListener(serviceListener)
+    }
+
+    override fun onStop() {
+        ServiceBridge.removeListener(serviceListener)
+        super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
-        if (::statsView.isInitialized) renderStats()
+        if (::adapter.isInitialized) rebuild()
     }
 
-    private fun renderStats() {
-        val stats = StatsStore.read(this)
-        statsView.text = "累计屏蔽 ${stats.total} 条（国内 ${stats.cn} · 国际 ${stats.intl}）"
+    override fun onPause() {
+        handler.removeCallbacks(persistRunnable)
+        if (bound) persistNow()
+        super.onPause()
     }
 
-    private fun refreshStatus() {
-        val service = ServiceBridge.service
-        val text = when {
-            BuildConfig.FLAVOR == "legacy" ->
-                "旧版框架（经典 Xposed API）：设置保存在本地，重启 B 站后生效，不需要服务连接。\n" +
-                    "计数由 B 站进程通过广播上报。"
-            service == null ->
-                "未连接到 LSPosed 服务：设置只会写入本地。\n" +
-                    "若使用 LSPosed 2.x，请确认模块已启用且已勾选作用域。"
-            else ->
-                "已连接：${service.frameworkName} ${service.frameworkVersion} / API ${service.apiVersion}\n" +
-                    "作用域：${service.scope.joinToString(", ")}"
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    // ---------------- 初始化 ----------------
+
+    private fun setupWindow() {
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            binding.appBar.updatePadding(top = bars.top)
+            binding.list.updatePadding(bottom = bars.bottom + dp(24))
+            insets
         }
-        status.text = text
-    }
-
-    private fun save(silent: Boolean = false) {
-        val editor = prefs.edit()
-        fill(editor)
-        editor.apply()
-
-        val remote = ServiceBridge.service?.let { runCatching { it.getRemotePreferences(Prefs.REMOTE) }.getOrNull() }
-        if (remote != null) {
-            val remoteEditor = remote.edit()
-            fill(remoteEditor)
-            remoteEditor.apply()
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !night
+            isAppearanceLightNavigationBars = !night
         }
-        renderSummary()
-        if (!silent) Toast.makeText(this, "已保存，重启 B 站后生效", Toast.LENGTH_SHORT).show()
     }
 
-    private fun scheduleSave() {
-        if (!bound) return
-        saveHandler.removeCallbacks(saveRunnable)
-        saveHandler.postDelayed(saveRunnable, 300)
-    }
-
-    private fun renderSummary() {
-        if (!::summaryView.isInitialized) return
-        val presets = presetBoxes.filterValues { it.isChecked }.keys.joinToString(",").ifEmpty { "无" }
-        val rules = ruleText.text.lines().count { it.isNotBlank() && !it.trim().startsWith("#") }
-        summaryView.text = "当前：规则 ${onOff(ruleEnabled.isChecked)} · 评分 ${onOff(scoreEnabled.isChecked)} · " +
-            "FP4 ${onOff(switches[Prefs.FP4]?.isChecked == true)} · 阈值 ${thresholdBar.progress + 40} · " +
-            "预设 $presets · 自定义规则 $rules 条"
-    }
-
-    private fun onOff(value: Boolean): String = if (value) "开" else "关"
-
-    private fun fill(editor: SharedPreferences.Editor) {
-        editor.putBoolean(Prefs.RULE_ENABLED, ruleEnabled.isChecked)
-        editor.putBoolean(Prefs.SCORE_ENABLED, scoreEnabled.isChecked)
-        editor.putString(Prefs.RULE_TEXT, ruleText.text.toString())
-        editor.putString(Prefs.EXCEPTION_TEXT, exceptionText.text.toString())
-        editor.putInt(Prefs.THRESHOLD, thresholdBar.progress + 40)
-        presetBoxes.forEach { (id, box) -> editor.putBoolean(Prefs.presetKey(id), box.isChecked) }
-        switches.forEach { (key, view) -> editor.putBoolean(key, view.isChecked) }
-    }
-
-    // ---------------- 小工具 ----------------
-
-    private fun title(text: String) = TextView(this).apply {
-        this.text = text
-        textSize = 22f
-        setPadding(0, 0, 0, dp(8))
-    }
-
-    private fun section(text: String) = TextView(this).apply {
-        this.text = text
-        textSize = 18f
-        setPadding(0, dp(24), 0, dp(8))
-    }
-
-    private fun subTitle(text: String) = TextView(this).apply {
-        this.text = text
-        textSize = 14f
-        setPadding(0, dp(12), 0, dp(4))
-    }
-
-    private fun hint(text: String) = TextView(this).apply {
-        this.text = text
-        textSize = 12f
-        setPadding(0, dp(4), 0, dp(8))
-    }
-
-    private fun switchRow(
-        parent: LinearLayout,
-        label: String,
-        key: String,
-        default: Boolean,
-    ): SwitchCompat {
-        val view = SwitchCompat(this).apply {
-            text = label
-            isChecked = prefs.getBoolean(key, default)
-            setOnCheckedChangeListener { _, _ -> scheduleSave() }
-        }
-        switches[key] = view
-        parent.addView(view, LinearLayout.LayoutParams(-1, -2))
-        return view
-    }
-
-    private fun editRow(
-        parent: LinearLayout,
-        label: String,
-        value: String,
-        hintText: String,
-        multiline: Boolean,
-    ): EditText {
-        parent.addView(subTitle(label))
-        val edit = EditText(this).apply {
-            setText(value)
-            hint = hintText
-            if (multiline) {
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                minLines = 3
-                gravity = android.view.Gravity.TOP or android.view.Gravity.START
+    private fun setupToolbar() {
+        binding.toolbar.inflateMenu(R.menu.menu_settings)
+        binding.toolbar.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                R.id.action_search -> {
+                    toggleSearch()
+                    true
+                }
+                R.id.action_about -> {
+                    showAbout()
+                    true
+                }
+                R.id.action_reset -> {
+                    confirmResetDefaults()
+                    true
+                }
+                else -> false
             }
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                override fun afterTextChanged(s: Editable?) = scheduleSave()
-            })
         }
-        parent.addView(edit, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-        return edit
+    }
+
+    private fun setupSearch() {
+        binding.searchInput.doAfterTextChanged {
+            query = it?.toString().orEmpty()
+            applyItems()
+            binding.list.scrollToPosition(0)
+        }
+    }
+
+    private fun setupList() {
+        adapter = SettingsAdapter(::onEvent)
+        binding.list.layoutManager = LinearLayoutManager(this)
+        binding.list.adapter = adapter
+        binding.list.itemAnimator = null
+    }
+
+    private val editorLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode != RESULT_OK) return@registerForActivityResult
+            val data = result.data ?: return@registerForActivityResult
+            val key = data.getStringExtra(RuleEditorActivity.EXTRA_KEY)
+                ?: return@registerForActivityResult
+            val text = data.getStringExtra(RuleEditorActivity.EXTRA_TEXT).orEmpty()
+            state = when (key) {
+                Prefs.RULE_TEXT -> state.copy(ruleText = text)
+                Prefs.EXCEPTION_TEXT -> state.copy(exceptionText = text)
+                Prefs.WHITELIST -> state.copy(whitelist = Prefs.parseMids(text))
+                Prefs.BLOCKLIST -> state.copy(blocklist = Prefs.parseMids(text))
+                else -> state
+            }
+            commit()
+        }
+
+    // ---------------- 列表 ----------------
+
+    private fun rebuild() {
+        allItems = SettingsItems.build(state, StatsStore.read(this), statusInfo())
+        applyItems()
+    }
+
+    private fun applyItems() {
+        if (!::adapter.isInitialized) return
+        val filtered = filterItems(allItems, query)
+        adapter.submitList(
+            if (filtered.isEmpty()) {
+                listOf(
+                    SettingItem.Note(
+                        key = "empty",
+                        text = "没有找到「${query.trim()}」相关的设置项。",
+                    ),
+                )
+            } else {
+                filtered
+            },
+        )
+    }
+
+    /** 搜索时保留分组标题：本节任意一项命中，或标题本身命中，就显示整节。 */
+    private fun filterItems(items: List<SettingItem>, rawQuery: String): List<SettingItem> {
+        val q = rawQuery.trim()
+        if (q.isEmpty()) return items
+
+        val out = ArrayList<SettingItem>(items.size)
+        var section: SettingItem.Section? = null
+        var sectionInserted = false
+        var sectionMatches = false
+
+        fun insertSection() {
+            val current = section ?: return
+            if (!sectionInserted) {
+                out.add(current)
+                sectionInserted = true
+            }
+        }
+
+        items.forEach { item ->
+            when (item) {
+                is SettingItem.Section -> {
+                    section = item
+                    sectionInserted = false
+                    sectionMatches = item.matches(q)
+                }
+                is SettingItem.Hero, is SettingItem.Status ->
+                    if (item.matches(q)) out.add(item)
+                else -> if (sectionMatches || item.matches(q)) {
+                    insertSection()
+                    out.add(item)
+                }
+            }
+        }
+        return out
+    }
+
+    private fun onEvent(event: SettingEvent) {
+        when (event) {
+            is SettingEvent.Toggled -> {
+                state = applyToggle(state, event.key, event.value)
+                commit()
+            }
+            is SettingEvent.SliderMoved -> {
+                state = applySlider(state, event.key, event.value)
+                commit()
+            }
+            is SettingEvent.Chosen -> {
+                state = applyChoice(state, event.key, event.value)
+                commit()
+            }
+            is SettingEvent.EditRequested -> openEditor(event.key)
+            is SettingEvent.ActionClicked -> handleAction(event.key)
+        }
+    }
+
+    private fun commit() {
+        rebuild()
+        schedulePersist()
+    }
+
+    private fun applyToggle(config: FilterConfig, key: String, value: Boolean): FilterConfig =
+        when (key) {
+            Prefs.RULE_ENABLED -> config.copy(ruleEnabled = value)
+            Prefs.SCORE_ENABLED -> config.copy(scoreEnabled = value)
+            Prefs.FP1 -> config.copy(fastPath = config.fastPath.copy(fp1NameFish = value))
+            Prefs.FP2 -> config.copy(fastPath = config.fastPath.copy(fp2NameFishWithAt = value))
+            Prefs.FP3 -> config.copy(fastPath = config.fastPath.copy(fp3Summon = value))
+            Prefs.FP4 -> config.copy(fastPath = config.fastPath.copy(fp4AnyAt = value))
+            Prefs.PROTECT_LEVEL5 -> config.copy(protectLevel5 = value)
+            Prefs.PROTECT_OFFICIAL -> config.copy(protectOfficial = value)
+            Prefs.PROTECT_UP -> config.copy(protectUp = value)
+            Prefs.RULE_HONORS_GUARDS -> config.copy(ruleHonorsGuards = value)
+            Prefs.KEEP_PINNED -> config.copy(keepPinned = value)
+            Prefs.MARK_ONLY -> config.copy(markOnly = value)
+            else -> if (key.startsWith(SettingsItems.PRESET_PREFIX)) {
+                val id = key.removePrefix(SettingsItems.PRESET_PREFIX)
+                config.copy(
+                    presetIds = if (value) config.presetIds + id else config.presetIds - id,
+                )
+            } else {
+                config
+            }
+        }
+
+    private fun applySlider(config: FilterConfig, key: String, value: Int): FilterConfig =
+        when (key) {
+            Prefs.THRESHOLD -> config.copy(threshold = value.coerceIn(40, 90))
+            Prefs.MAX_DROP_RATIO ->
+                config.copy(maxAutoDropRatio = value.coerceIn(20, 100) / 100.0)
+            else -> config
+        }
+
+    private fun applyChoice(config: FilterConfig, key: String, value: String): FilterConfig =
+        when (key) {
+            Prefs.RULE_MODE -> config.copy(
+                ruleMode = runCatching { RuleMode.valueOf(value) }.getOrDefault(RuleMode.KEYWORD),
+            )
+            Prefs.DEFAULT_FIELD -> config.copy(defaultField = Prefs.parseField(value))
+            else -> config
+        }
+
+    // ---------------- 持久化 ----------------
+
+    private fun schedulePersist() {
+        if (!bound) return
+        handler.removeCallbacks(persistRunnable)
+        handler.postDelayed(persistRunnable, 250)
+    }
+
+    private fun persistNow() {
+        handler.removeCallbacks(persistRunnable)
+        val local = prefs.edit()
+        Prefs.write(local, state)
+        local.apply()
+
+        val service = ServiceBridge.service
+        if (service != null) {
+            runCatching {
+                val remote = service.getRemotePreferences(Prefs.REMOTE)
+                val editor = remote.edit()
+                Prefs.write(editor, state)
+                editor.apply()
+            }.onFailure { Log.w(Prefs.TAG, "远程配置写入失败", it) }
+        }
+        showSaved()
+    }
+
+    private fun showSaved() {
+        binding.toolbar.subtitle = "已保存 · 重启 B 站后生效"
+        handler.removeCallbacks(subtitleResetRunnable)
+        handler.postDelayed(subtitleResetRunnable, 2200)
+    }
+
+    // ---------------- 编辑器 ----------------
+
+    private fun openEditor(key: String) {
+        when (key) {
+            Prefs.RULE_TEXT -> showEditor(
+                key,
+                "自定义规则",
+                "每行一条，# 开头是注释。\n前缀：name: 昵称、text: 正文、at: @对象、mid: UID；re: 表示正则。",
+                state.ruleText,
+                RuleEditorActivity.KIND_RULES,
+            )
+            Prefs.EXCEPTION_TEXT -> showEditor(
+                key,
+                "例外名单",
+                "命中这里的评论直接保留，优先级最高。写法与自定义规则相同。",
+                state.exceptionText,
+                RuleEditorActivity.KIND_RULES,
+            )
+            Prefs.WHITELIST -> showEditor(
+                key,
+                "白名单 UID",
+                "这些 UID 的评论永不删除。",
+                state.whitelist.joinToString("\n"),
+                RuleEditorActivity.KIND_MIDS,
+            )
+            Prefs.BLOCKLIST -> showEditor(
+                key,
+                "黑名单 UID",
+                "这些 UID 的评论直接删除，不看内容。",
+                state.blocklist.joinToString("\n"),
+                RuleEditorActivity.KIND_MIDS,
+            )
+        }
+    }
+
+    private fun showEditor(
+        key: String,
+        title: String,
+        subtitle: String,
+        text: String,
+        kind: String,
+    ) {
+        editorLauncher.launch(
+            RuleEditorActivity.intent(
+                this,
+                key,
+                title,
+                subtitle,
+                text,
+                kind,
+                state.ruleMode,
+                state.defaultField,
+            ),
+        )
+    }
+
+    // ---------------- 动作 ----------------
+
+    private fun handleAction(key: String) {
+        when (key) {
+            SettingsItems.ACTION_APPLY -> showApplyDialog()
+            SettingsItems.ACTION_FRAMEWORK -> showFrameworkDialog()
+            SettingsItems.ACTION_RESET_STATS -> confirmResetStats()
+            SettingsItems.ACTION_RESET_DEFAULTS -> confirmResetDefaults()
+            SettingsItems.ACTION_ABOUT -> showAbout()
+        }
+    }
+
+    private fun showApplyDialog() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("让设置生效")
+            .setMessage(
+                "B 站只在加载评论时读一次配置，不重启就还是旧设置。\n\n" +
+                    "可以从最近任务里划掉 B 站；有 root 的话也可以直接结束它的进程。",
+            )
+            .setPositiveButton("直接结束 B 站") { _, _ -> restartHosts() }
+            .setNegativeButton("手动处理", null)
+            .show()
+    }
+
+    private fun restartHosts() {
+        val packages = listOf("tv.danmaku.bili", "com.bilibili.app.in")
+        Toast.makeText(this, "正在尝试结束 B 站进程…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val ok = runCatching {
+                val command = packages.joinToString("; ") { "am force-stop $it" }
+                val process = ProcessBuilder("su", "-c", command)
+                    .redirectErrorStream(true)
+                    .start()
+                val finished = process.waitFor(4, TimeUnit.SECONDS)
+                if (!finished) process.destroy()
+                finished && process.exitValue() == 0
+            }.getOrDefault(false)
+
+            runOnUiThread {
+                val message = if (ok) {
+                    "已结束 B 站进程，重新打开即可生效"
+                } else {
+                    "没拿到 root，请手动从最近任务划掉 B 站"
+                }
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
+    private fun showFrameworkDialog() {
+        val info = statusInfo()
+        val service = ServiceBridge.service
+        val detail = buildString {
+            appendLine(info.title)
+            appendLine()
+            appendLine(info.detail)
+            if (service != null) {
+                appendLine()
+                appendLine("框架：${service.frameworkName} ${service.frameworkVersion}")
+                appendLine("API：${service.apiVersion}")
+                append("作用域：${service.scope.joinToString("、").ifEmpty { "未设置" }}")
+            }
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("框架与作用域")
+            .setMessage(detail)
+            .setPositiveButton("知道了", null)
+            .show()
+    }
+
+    private fun confirmResetStats() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("清空累计屏蔽数")
+            .setMessage("只清计数，不改任何规则。确定吗？")
+            .setPositiveButton("清空") { _, _ ->
+                StatsStore.reset(this)
+                rebuild()
+                Toast.makeText(this, "已清零", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun confirmResetDefaults() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("恢复默认设置")
+            .setMessage("所有开关、规则、名单都会回到初始状态，累计计数保留。")
+            .setPositiveButton("恢复默认") { _, _ ->
+                state = FilterConfig()
+                persistNow()
+                rebuild()
+                Toast.makeText(this, "已恢复默认设置", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showAbout() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("关于大肥鱼净化器")
+            .setMessage(
+                "在评论数据交给界面前把它摘掉，所以不会先闪一下再消失。\n\n" +
+                    "判定顺序：\n" +
+                    "白名单 → 手动黑名单 → 置顶保护 → 例外 → 规则 → 直判 → 评分 → 删除率上限\n\n" +
+                    "配置和计数都只存在本机，不联网、不上传。\n" +
+                    "版本 ${BuildConfig.VERSION_NAME}",
+            )
+            .setPositiveButton("知道了", null)
+            .show()
+    }
+
+    // ---------------- 状态 ----------------
+
+    private fun statusInfo(): StatusInfo {
+        if (BuildConfig.FLAVOR == "legacy") {
+            return StatusInfo(
+                title = "旧版框架 · 本地配置",
+                detail = "经典 Xposed API：配置写在模块本地，B 站启动时读取，不依赖服务连接。",
+                ok = true,
+            )
+        }
+        val service = ServiceBridge.service
+            ?: return StatusInfo(
+                title = "未连接 LSPosed 服务",
+                detail = "设置仍会保存，但可能只对下次启动生效。请确认模块已启用并勾选作用域。",
+                ok = false,
+            )
+        return StatusInfo(
+            title = "已连接 ${service.frameworkName}",
+            detail = "API ${service.apiVersion} · 作用域 ${service.scope.size} 个",
+            ok = true,
+        )
+    }
+
+    // ---------------- 搜索框 ----------------
+
+    private fun toggleSearch() {
+        val opening = binding.searchBox.visibility != View.VISIBLE
+        binding.searchBox.visibility = if (opening) View.VISIBLE else View.GONE
+        binding.toolbar.menu.findItem(R.id.action_search)?.apply {
+            setIcon(if (opening) R.drawable.ic_close else R.drawable.ic_search)
+            title = if (opening) "关闭搜索" else "搜索"
+        }
+        if (opening) {
+            binding.searchInput.requestFocus()
+            binding.searchInput.postDelayed({
+                getSystemService(InputMethodManager::class.java)
+                    ?.showSoftInput(binding.searchInput, 0)
+            }, 120)
+        } else {
+            binding.searchInput.setText("")
+            getSystemService(InputMethodManager::class.java)
+                ?.hideSoftInputFromWindow(binding.searchInput.windowToken, 0)
+        }
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private companion object {
+        const val DEFAULT_SUBTITLE = "评论净化 · 全部在本机完成"
+    }
 }

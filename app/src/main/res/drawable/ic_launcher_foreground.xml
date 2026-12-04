@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 一条朝左的鱼：身体 + 尾鳍 + 被摘掉的眼睛 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M28,54C36,40 56,36 70,43L88,31L83,54L88,77L70,65C56,72 36,68 28,54Z" />
+    <path
+        android:fillColor="#2F5BEA"
+        android:pathData="M42,50m-4,0a4,4 0,1 0,8 0a4,4 0,1 0,-8 0" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M42,50m-1.6,0a1.6,1.6 0,1 0,3.2 0a1.6,1.6 0,1 0,-3.2 0" />
+</vector>
